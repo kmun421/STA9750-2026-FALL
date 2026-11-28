@@ -1,0 +1,783 @@
+---
+title: "Mini-Project #03: Where My People At?"
+format: html
+---
+
+##### Task 1: Data Acquisition - Core Based Statistical Area (CBSA) Population Breakdown
+```{r}
+#| code-fold: true
+#| collapse: true
+
+load_cbsa_breakdown <- function(){
+  library(dplyr)
+  library(fs)
+  library(tidycensus)
+  options(tigris_use_cache = TRUE)
+
+# Create 'data/mp03' directory if not already present to store the data file.
+  DATA_DIR <- path("data", "mp03")
+  dir_create(DATA_DIR, recurse = TRUE)
+  
+# Cache the data file showing the CBSA "total" and "Korean" populations from 2020 to 2024. 
+  CBSA_BREAKDOWN_FILE <- path(DATA_DIR, "2024_cbsa_breakdown.rds")
+  
+  if (file_exists(CBSA_BREAKDOWN_FILE)) {
+    print("Cache works.")
+    return(readRDS(CBSA_BREAKDOWN_FILE))
+  } else {
+    print("Cache does not work.")
+    acs_data1 <- get_acs(
+      geography = "cbsa",
+      variables = c(total = "B01003_001", korean = "B02018_005"),
+      year = 2024,
+      geometry = TRUE,
+      survey = "acs5"
+    ) |> 
+    select(-moe)
+    saveRDS(acs_data1, CBSA_BREAKDOWN_FILE)
+    return(readRDS(CBSA_BREAKDOWN_FILE))  
+  }
+}
+
+CBSA_BREAKDOWN <- load_cbsa_breakdown()
+```
+##### Task 2: Data Acquisition - NYC Tract Population Breakdown
+```{r}
+#| code-fold: true
+#| collapse: true
+
+load_nyctract_breakdown <- function(){
+  library(dplyr)
+  library(fs)
+  library(tidycensus)
+  options(tigris_use_cache = TRUE)
+
+# Create 'data/mp03' directory if not already present to store the data file.
+  DATA_DIR <- path("data", "mp03")
+  dir_create(DATA_DIR, recurse = TRUE)
+  
+# Cache the data file showing the NYC census "total" and "Korean" populations from 2020 to 2024. 
+  NYCTRACT_BREAKDOWN_FILE <- path(DATA_DIR, "2024_nyctract_breakdown.rds")
+  
+  if (file_exists(NYCTRACT_BREAKDOWN_FILE)) {
+    print("Cache works.")
+    return(readRDS(NYCTRACT_BREAKDOWN_FILE))
+  } else {
+    print("Cache does not work.")
+    acs_data2 <- get_acs(
+      geography = "tract",
+      variables = c(total = "B01003_001", korean = "B02018_005"),
+      state = "NY",
+      county = c("Bronx", "Kings", "New York", "Queens", "Richmond"),
+      year = 2024,
+      geometry = TRUE,
+      survey = "acs5"
+    ) |>
+    select(-moe)
+    saveRDS(acs_data2, NYCTRACT_BREAKDOWN_FILE)
+    return(readRDS(NYCTRACT_BREAKDOWN_FILE)) 
+  }
+}
+
+NYCTRACT_BREAKDOWN <- load_nyctract_breakdown()
+```      
+##### Task 3: Data Acquisition - 2020 NYC Neighborhood Tabulation Areas (NTAs)
+```{r}
+#| code-fold: true
+#| collapse: true
+
+load_nyc_nta <- function(){
+  library(fs)
+  library(sf)
+
+# Create 'data/mp03' directory if not already present to store the zip file.
+  DATA_DIR <- path("data", "mp03")
+  dir_create(DATA_DIR, recurse = TRUE)
+
+# Cache the zip file to show the spatial data of 2020 NYC NTAs without the directory path.
+  NYCNTA_FILE <- path(DATA_DIR, "nynta2020.shp")
+  
+  if (file_exists(NYCNTA_FILE)) {
+    message <- capture.output(st_read(NYCNTA_FILE))
+    data_source <- grep("from data source", message)
+    
+    if (length(data_source) > 0) {
+        message <- message[-c(data_source, data_source + 1)] }
+    cat(message, "Cache works.", sep = "\n")
+    
+    st_read(NYCNTA_FILE, quiet = TRUE)
+  
+  } else {
+    zip_url <- "https://s-media.nyc.gov/agencies/dcp/assets/files/zip/data-tools/bytes/neighborhood-tabulation-areas/nynta2020_26c.zip"
+    
+    destination_file <- path(DATA_DIR, "nynta2020_26c.zip")
+    download.file(zip_url, destination_file, mode = "wb")
+  
+    unzip(destination_file)
+    
+    message <- capture.output(st_read(NYCNTA_FILE))
+    data_source <- grep("from data source", message)
+    if (length(data_source) > 0) {
+        message <- message[-c(data_source, data_source + 1)] }
+    cat(message, "Cache does not work.", sep = "\n")
+    
+    st_read(NYCNTA_FILE, quiet = TRUE)
+  }
+}
+
+NYCNTA_2020 <- load_nyc_nta()
+```
+##### Task 4: Aggregate Tract Data to the NTA Level
+```{r}
+#| code-fold: true
+#| collapse: true
+#| warning: false
+
+# Match the CRS [Coordinate Reference System] in the tract file to the NTA file.
+nyctract <- NYCTRACT_BREAKDOWN |>
+  mutate(geometry = st_transform(geometry, st_crs(NYCNTA_2020$geometry)))
+
+# Join the files and sum the estimates of total and Korean populations at NTA level.
+Tract_to_NTA <- st_join(nyctract, NYCNTA_2020, largest = TRUE) |>
+  st_drop_geometry() |>
+  summarize(estimate = sum(estimate, na.rm = TRUE),
+            .by = c(NTA2020, variable))
+   
+# Add the estimates back to the original NTA data.
+new_NYCNTA_2020 <- inner_join(NYCNTA_2020, Tract_to_NTA, by = "NTA2020")
+
+```
+##### Task 5: Download NYC Primary Land Use Tax Lot Output (PLUTO)
+```{r}
+#| code-fold: true
+#| collapse: true
+
+load_PLUTO <- function(){
+  library(fs)
+  library(httr2)
+
+# Create 'data/mp03' directory if not already present to store the data file.
+  DATA_DIR <- path("data", "mp03")
+  dir_create(DATA_DIR, recurse = TRUE)
+
+# Cache the file showing selected PLUTO data.
+  PLUTO_FILE <- path(DATA_DIR, "pluto.csv")
+
+  if (file_exists(PLUTO_FILE)) {
+    pluto <- read.csv(PLUTO_FILE)
+    cat("Cache works:", NROW(pluto), "rows and", NCOL(pluto), "columns.")
+    return(pluto)
+  
+  } else {
+    print("Cache does not work.")
+    options(timeout = 600)
+    
+    base_url <- "https://data.cityofnewyork.us/resource/64uk-42ks.csv"
+    batch_size <- 1000
+    OFFSET <- 0
+    end_of_export <- FALSE
+    all_data <- list()
+  
+    while(!end_of_export){
+      cat("Requesting items", OFFSET, "to", batch_size + OFFSET, "\n")
+    
+      req <- request(base_url) |>
+      req_url_query(`$limit` = batch_size,
+                    `$offset` = OFFSET) 
+    
+      resp <- req_perform(req)
+    
+      batch_data <- resp_body_string(resp) |>
+        read_csv(col_select = c(borough, block, lot, bldgclass, landuse, 
+                                ownertype,lotarea, bldgarea, comarea, resarea, 
+                                officearea, numbldgs, numfloors, unitsres, 
+                                unitstotal, bct2020),
+                 show_col_types = FALSE)
+    
+      all_data <- c(all_data, list(batch_data))
+      
+      if (NROW(batch_data) != batch_size) {
+          end_of_export <- TRUE
+            
+          cat("End of Data Export Reached\n")
+      } else {
+          OFFSET <- OFFSET + batch_size
+      }
+    }
+    
+    all_data <- bind_rows(all_data)
+    
+    cat("Data export complete:", NROW(all_data), "rows and", NCOL(all_data), "columns.")
+    
+    write_csv(all_data, PLUTO_FILE)
+    read.csv(PLUTO_FILE)
+  }
+}
+
+PLUTO <- load_PLUTO()       
+```
+##### Task 6i: The NYC Census Tract with Most Office Floor Area
+```{r}
+#| code-fold: true
+#| collapse: true
+
+library(dplyr)
+
+# Find the 2020 NYC census tract with most office floor area.
+office <- PLUTO |>
+  select(officearea, bct2020) |>
+  slice_max(order_by = officearea, n = 1)
+
+print(office)
+```
+**The NYC census tract `r office$bct2020` has most office space at `r scales::comma(office$officearea)` square feet.**
+
+##### Task 6ii: The NYC NTA with Most Residential Units
+```{r}
+#| code-fold: true
+#| collapse: true
+
+load_equivalent <- function(){
+  library(fs)
+  library(readxl)
+
+# Create 'data/mp03' directory if not already present to store the data file for matching census tracts. 
+  DATA_DIR <- path("data", "mp03")
+  dir_create(DATA_DIR, recurse = TRUE)
+
+# Cache the "2020 Census Tracts to 2020 NTAs and CDTAs Equivalency."
+  EQUIVALENT_FILE <- path(DATA_DIR, "nyc2020census_tract_nta_cdta_relationships.xlsx")
+  
+  if (file_exists(EQUIVALENT_FILE)) {
+    print("Cache works.")
+    read_excel(EQUIVALENT_FILE, sheet = 1)
+  } else {
+    print("Cache does not work.")
+    
+    url <- "https://s-media.nyc.gov/agencies/dcp/assets/files/excel/data-tools/census/census2020/nyc2020census_tract_nta_cdta_relationships.xlsx"
+    download.file(url, EQUIVALENT_FILE, mode = "wb")
+    read_excel(EQUIVALENT_FILE, sheet = 1)
+  }
+}
+
+EQUIVALENT <- load_equivalent()
+```
+```{r}
+#| code-fold: true
+#| collapse: true
+
+library(dplyr)
+
+# Find the 2020 NYC census tract with most residential units in PLUTO data.
+units_res <- PLUTO |>
+  select(unitsres, bct2020) |>
+  slice_max(order_by = unitsres, n = 1)
+
+print(units_res)
+
+# Find the matching NTA of census tract.
+NTA_units_res <- EQUIVALENT |>
+  filter(BoroCT2020 == units_res$bct2020) |>
+  pull(NTAName)
+
+print(NTA_units_res)
+```
+**`r NTA_units_res` is the NTA with most residential units at `r scales::comma(units_res$unitsres)`.**
+
+##### Task 6iii: The NYC Census Tract with Highest Population Density
+```{r}
+#| code-fold: true
+#| collapse: true
+
+library(dplyr)
+
+# Rename column "bct2020" in PLUTO data, and convert the tract numbers.
+new_PLUTO1 <- PLUTO |>
+  rename("BoroCT2020" = "bct2020") |>
+  mutate(BoroCT2020 = as.character(BoroCT2020)) |>
+
+# Add the matching "GEOID" to the PLUTO data.
+  inner_join(EQUIVALENT |>
+             select(BoroCT2020, GEOID), 
+              by = "BoroCT2020") |>
+
+# Add the census tracts and total populations to the PLUTO data.
+  inner_join(NYCTRACT_BREAKDOWN |>
+             filter(variable == "total") |>
+             select(GEOID, NAME, variable, estimate), 
+              by = "GEOID") |>
+
+# Calculate each census tract's total population, residential area, and residential units.
+  summarize(estimate = sum(estimate, na.rm = TRUE),
+            resarea = sum(resarea, na.rm = TRUE),
+            unitsres = sum(unitsres, na.rm = TRUE),
+            .by = NAME) |>
+
+# Exclude census tracts with zero residential area or units.
+  filter_out(resarea == 0 | unitsres == 0) |> 
+  
+# Calculate each census tract's population density by population per square foot of residential space.
+  mutate(pop_persqft_resarea =  estimate/resarea,
+
+# Calculate the population density by population per residential unit.
+         pop_per_unitsres = estimate/unitsres)
+
+# Find the census tract with the highest density of population per square foot of residential space.
+pop_max1 <- new_PLUTO1 |>
+  select(NAME, pop_persqft_resarea) |>
+  slice_max(order_by = pop_persqft_resarea, n = 1)
+
+print(pop_max1)
+
+# Find the census tract with the highest density of population per residential unit.
+pop_max2 <- new_PLUTO1 |>
+  select(NAME, pop_per_unitsres) |>
+  slice_max(order_by = pop_per_unitsres, n = 1)
+
+print(pop_max2)
+```
+**`r gsub("; New York","", pop_max1$NAME)` has the highest density of `r round(pop_max1$pop_persqft_resarea, digits = 1)` population per square foot of residential space. Furthermore, `r gsub("; New York","", pop_max2$NAME)` has the highest density of `r scales::comma(pop_max2$pop_per_unitsres)` population per residential unit.**
+
+##### Task 6iv: Five Non-NYC Metro Areas with Largest Share of Korean Ancestry
+```{r}
+#| code-fold: true
+#| collapse: true
+
+library(stringr)
+library(tidyr)
+library(sf)
+library(gt)
+
+# Exclude the metro area that includes NYC, and micro areas from the CBSA data for 2020 to 2024.
+metro_areas <- CBSA_BREAKDOWN |>
+  filter_out(str_detect(NAME, "Micro|NY-NJ")) |>
+
+# Spread the total and Korean populations across two columns. 
+  pivot_wider(names_from = "variable",
+              values_from = "estimate") |>
+
+# Calculate each metro area's share of Korean population.
+  mutate(pop_share = korean/total) |>
+
+# Select five metro areas with largest share of Korean ancestry.
+  slice_max(order_by = pop_share, n = 5) |>
+
+# Delete columns not needed to list the five areas, and words "Metro Area." Rename column "NAME."
+  select(-GEOID) |>
+  st_drop_geometry() |>
+  mutate(NAME = str_remove_all(NAME, "Metro Area")) |>
+  rename("metro area" = "NAME")
+  
+# Create a table of the five metro areas.
+gt(metro_areas) |>
+  tab_header(title = "Five Non-NYC Metro Areas with Largest Share of Korean Ancestry",
+             subtitle = "from 2020 to 2024") |>
+  fmt_number(
+    columns = c(total, korean),
+    decimals = 0) |>   
+  fmt_percent(
+    columns = pop_share,
+    decimals = 2) |>
+  cols_width(
+    c(total, korean, pop_share) ~ px(95)) |>
+  tab_source_note(
+    source_note = "Note. Adpated from U.S. Census Bureau, 2020-2024 American Community 
+                  Survey 5-Year Estimates.")
+```
+##### Task 6v: Korean Ancestry in a Large Non-NYC Metro Area
+```{r}
+#| code-fold: true
+#| collapse: true
+
+# Find the non-NYC metro area with the largest share of Korean ancestry. 
+highest_metro <- metro_areas |>
+  slice_max(order_by = pop_share, n = 1) |>
+  select(`metro area`, pop_share)
+  
+print(highest_metro)
+```
+**The `r highest_metro["metro area"]`, was the non-NYC metro area with highest share of Korean ancestry at `r scales::percent(highest_metro$pop_share, accuracy = 0.01)` from 2020 to 2024.**
+
+##### Task 6vi: Korean Ancestry in New York and Other Metro Areas
+```{r}
+#| code-fold: true
+#| collapse: true
+
+load_korean_pop <- function(){
+  library(dplyr)
+  library(fs)
+  library(tidycensus)
+  options(tigris_use_cache = TRUE)
+
+# Create 'data/mp03' directory if not already present to store the data file.
+  DATA_DIR <- path("data", "mp03")
+  dir_create(DATA_DIR, recurse = TRUE)
+  
+# Cache the data file showing the Korean population in U.S. from 2020 to 2024. 
+  KOREAN_FILE <- path(DATA_DIR, "2024_korean.rds")
+  
+  if (file_exists(KOREAN_FILE)) {
+    print("Cache works.")
+    return(readRDS(KOREAN_FILE))
+  } else {
+    print("Cache does not work.")
+    acs_data3 <- get_acs(
+      geography = "us",
+      variables = c(total = "B01003_001", korean = "B02018_005"),
+      year = 2024,
+      geometry = TRUE,
+      survey = "acs5"
+    ) |> 
+    select(-moe)
+    saveRDS(acs_data3, KOREAN_FILE)
+    return(readRDS(KOREAN_FILE))  
+  }
+}
+
+KOREAN_POP <- load_korean_pop()
+```
+```{r}
+#| code-fold: true
+#| collapse: true
+
+library(stringr)
+library(tidyr)
+library(sf)
+library(scales)
+
+# Find the Korean population in the U.S. from 2020 to 2024.
+korean_total <- KOREAN_POP |>
+  filter(variable == "korean") |>
+  pull(estimate)
+  
+# Drop data of micro areas, total population, and geography from the CBSA data for 2020 to 2024
+korean_breakdown <- CBSA_BREAKDOWN |>
+  filter_out(str_detect(NAME, "Micro") | variable == "total") |>
+  select(-GEOID) |>
+  st_drop_geometry() |>
+
+# Sum the Korean population in New York or non-New York metro areas.
+  summarize(NY_area = sum(estimate[str_detect(NAME, "NY METRO|NY-NJ")], na.rm = TRUE),
+            nonNY_area = sum(estimate[!str_detect(NAME, "NY METRO|NY-NJ")], 
+                             na.rm = TRUE)) |>
+
+# Find each group's share of the U.S. residents identifying with Korean ancestry.
+  mutate(NY_area_share = percent(NY_area / korean_total, accuracy = 0.01),
+         nonNY_area_share = percent(nonNY_area / korean_total, accuracy = 0.01))
+```  
+**The Korean population in New York and other metro areas are `r korean_breakdown$NY_area_share` and `r korean_breakdown$nonNY_area_share` of the U.S. residents, identifying with Korean ancestry, respectively from 2020 to 2024.**
+
+##### Task 6vii: Population and Housing Across NYC Tracts
+```{r}
+#| code-fold: true
+#| collapse: true
+
+library(ggplot2)
+library(patchwork)
+library(scales)
+library(stringr)
+
+# Create two scatter plots showing whether a linear relationship exists between population and housing units or area in NYC tracts.
+
+p1 <- ggplot(new_PLUTO1, aes(x = estimate, y = unitsres)) + 
+  geom_point(color = "green") +
+  geom_smooth(method = "gam", formula = y ~ s(x), 
+              se = FALSE, color = "blue") +
+  scale_y_continuous(
+    breaks = c(min(new_PLUTO1$unitsres), 
+               seq(3000, 12000, by = 3000)), 
+    labels = comma) +
+  scale_x_continuous(labels = label_number(scale_cut = cut_short_scale())) +
+  labs(x = "population", 
+       y = str_wrap("residential unit", width = 15)) +
+  theme(aspect.ratio = 1.5,
+        axis.title.x = element_text(margin = margin(t = 5)),
+        axis.title.y = element_text(angle = 0, vjust = 1, 
+                                    margin = margin(r = 5)),
+        plot.caption.position = "plot")  
+  
+p2 <- ggplot(new_PLUTO1, aes(x = estimate, y = resarea)) + 
+  geom_point(color = "purple") +
+  geom_smooth(method = "gam", formula = y ~ s(x), 
+              se = FALSE, color = "blue") +
+  scale_y_continuous(
+    breaks = c(min(new_PLUTO1$resarea), 
+               seq(4e6, 13e6, by = 3e6)),
+    labels = label_number(scale_cut = cut_short_scale())) +
+  scale_x_continuous(labels = label_number(scale_cut = cut_short_scale())) +
+  labs(x = "population", 
+       y = str_wrap("residential area (sqft)", width = 15)) +
+  theme(axis.title.x = element_text(margin = margin(t = 5)),
+        axis.title.y = element_text(angle = 0, vjust = 1,
+                                    margin = margin(r = 5)),
+        plot.caption.position = "plot",
+        plot.margin = margin(l = 10))  
+  
+(p1 + p2) +
+  plot_annotation(
+    title = "Population and Housing Across NYC Tracts",
+    theme = theme(plot.title = element_text(hjust = .7, size = 16)),
+    caption = "Sources:\n1. U.S. Census Bureau, 2020-2024 ACS 5-Year Estimates (NYC Census Tracts)\n2. NYC Dept. of City Planning, PLUTO (26v3)")
+```
+**A linear relationship exists between population and housing across NYC tracts.**
+
+##### Task 6viii: NYC Neighborhood Tabulation Areas (NTAs) with Highest Buildings
+```{r}
+#| code-fold: true
+#| collapse: true
+#| warning: false
+
+library(dplyr)
+library(gt)
+
+# Rename column "bct2020" in PLUTO data, and convert the borough census tract numbers.
+highest_bldgs <- PLUTO |>
+  rename(BoroCT2020 = bct2020) |>
+  mutate(BoroCT2020 = as.character(BoroCT2020)) |>
+  
+# Match the tract numbers to obtain NTA names.
+  inner_join(
+    EQUIVALENT |> select(BoroCT2020, NTAName),
+    by = "BoroCT2020") |> 
+
+# Find NTAs with 70 or above floors.
+  filter_out(is.na(numfloors)) |>
+  select(NTAName, block, lot, numfloors) |>
+  group_by(NTAName) |>
+  summarize(bldg_count = sum(numfloors >= 70, na.rm = TRUE),
+            floor_count = if_else(
+              min(numfloors[numfloors >= 70], na.rm = TRUE) == max(numfloors),
+              as.character(max(numfloors)),
+              paste0(min(numfloors[numfloors >= 70]), "-", max(numfloors)))) |>
+  filter_out(bldg_count == 0) |>
+  arrange(desc(bldg_count), desc(as.integer(gsub("-", "", floor_count))))
+
+# Create a table listing the NTAs.
+gt(highest_bldgs) |>
+  tab_header(title = "NTAs with Highest Buildings",
+             subtitle = "with 70 or above floors") |>
+  cols_label(NTAName = "NTA") |>
+  cols_width(NTAName ~ px(310)) |>
+  tab_source_note(
+    source_note = "Note. Adapted from NYC Dept. of City Planning: PLUTO (26v3), 2020 Census 
+                   Tract-NTA/CDTA Equivalency.") 
+```
+##### Task 6ix: Population Density Across NYC
+```{r}
+#| code-fold: true
+#| message: false
+
+library(units)
+
+# Keep total populations above zero. 
+pop_density <- new_NYCNTA_2020 |>
+  filter_out(variable == "korean" | estimate == 0) |>
+  
+# Calculate population density of each tract.
+  st_transform(st_crs(new_NYCNTA_2020)) |>
+  mutate(
+    area_sq_mi = as.numeric(set_units(st_area(geometry), "mi^2")),
+    pop_density_sq_mi = estimate/area_sq_mi) 
+
+# Visualize population density of each tract.
+ggplot(pop_density) +
+  geom_sf(aes(fill = pop_density_sq_mi), 
+          color = NA) +
+  scale_fill_viridis_c(trans = "log10", 
+                       labels = scales::comma) +
+  labs(title = "New York City Population Density (2020-2024)",
+       fill = "people/mi²\n(log scale)", 
+       caption = "Sources:\n1. U.S. Census Bureau, 2020-2024 ACS 5-Year Estimates (NYC Census Tracts)\n2. NYC Dept. of City Planning, 2020 Neighborhood Tablulation Areas (NTAs) (Version 26c)") +
+  theme_minimal() +
+  theme(plot.caption = element_text(hjust = 0, size = 9),
+        plot.caption.position = "plot")
+```
+##### Task 6x: New Yorkers Residing in Primarily Commercial Areas
+```{r}
+#| code-fold: true
+#| collapse: true
+
+library(stringr)
+library(scales)
+
+# Rename column "bct2020" in PLUTO data, and convert the tract numbers.
+new_PLUTO2 <- PLUTO |>
+  rename("BoroCT2020" = "bct2020") |>
+  mutate(BoroCT2020 = as.character(BoroCT2020)) |>
+
+# Add the matching "GEOID" to the PLUTO data.
+  inner_join(EQUIVALENT |>
+             select(BoroCT2020, GEOID), 
+              by = "BoroCT2020") |>
+
+# Add the census tracts and total populations to the PLUTO data.
+  inner_join(NYCTRACT_BREAKDOWN |>
+             filter(variable == "total") |>
+             select(GEOID, variable, estimate), 
+              by = "GEOID") |>
+
+# Estimate the number of people residing in each lot based on the tract population, residential size, and codes for residential use. 
+  filter(estimate != 0 & unitsres > 0 & resarea > 0 &
+         (between(landuse, 1, 4) | landuse == 8) &
+         str_detect(bldgclass, "^[ABCDLNS]|^R[1-4]$|R6|R9|RD|RM|RR|RX|RZ|HR|^H[6-8]$|I4|                     ^I[6-7]$|I9|J5|K4|^M[3-4]$|M9|O8|^P[2-3]$|^Y[3-4]$")) |>
+  group_by(BoroCT2020) |>
+  mutate(pop_unitsres = estimate * (units_res / sum(units_res, na.rm = TRUE))) |>
+  ungroup() |>
+
+# Find lots used for mixed buildings that are primarily commercial.
+  filter(comarea/bldgarea > 0.5) |>
+
+# Count the lots and add the number of people from each lot.
+  summarize(num_lots = comma(n()),
+            pop_comarea = comma(floor(sum(unique(estimate),
+                                na.rm = TRUE))))          
+```
+**An estimated `r new_PLUTO2$pop_comarea` New Yorkers reside on `r new_PLUTO2$num_lots` lots that are primarily commercial.**
+
+#####  Task 7: Atlas of American Communities Entry
+```{r}
+#| echo: false
+
+# Figures for Task 7.
+total_pop <- KOREAN_POP |>
+  filter(variable == "total") |>
+  pull(estimate)
+
+korean_pct <- KOREAN_POP |>
+  summarize(korean_pct = percent(korean_total/total_pop,
+                                 accuracy = 0.01)) |>
+  st_drop_geometry()
+
+metro_total <- CBSA_BREAKDOWN |>
+  filter(str_detect(NAME, "Metro Area") & variable == "korean" &
+         estimate > 0) |>
+  summarize(metro_count = n()) |>
+  st_drop_geometry()
+
+micro_total <- CBSA_BREAKDOWN |>
+  filter(str_detect(NAME, "Micro Area") & variable == "korean" &
+         estimate > 0) |>
+  summarize(micro_count = n()) |>
+  st_drop_geometry()
+
+kor_highest_metro <- CBSA_BREAKDOWN |>
+  filter_out(str_detect(NAME, "Micro")) |>
+  pivot_wider(names_from = "variable",
+              values_from = "estimate") |>
+  mutate(pop_share = korean/total) |>
+  slice_max(order_by = pop_share, n = 15)
+
+kor_share <- CBSA_BREAKDOWN |>
+  filter(str_detect(NAME, "NY-NJ")) |>
+  pivot_wider(names_from = "variable",
+              values_from = "estimate") |>
+  mutate(pop_share = korean/total) |>
+  st_drop_geometry()
+
+kor_ny_metro <- CBSA_BREAKDOWN |> 
+  filter_out(str_detect(NAME, "Micro")) |>
+  pivot_wider(names_from = "variable",
+              values_from = "estimate") |>
+  slice_max(order_by = korean, n = 2) |>
+  filter(str_detect(NAME, "NY-NJ")) |>
+  st_drop_geometry()
+
+hi_pop <- CBSA_BREAKDOWN |>
+  filter_out(str_detect(NAME, "Micro")) |>
+  pivot_wider(names_from = "variable",
+              values_from = "estimate") |>
+  mutate(pop_share = korean/total) |>
+  slice_max(order_by = pop_share, n = 1) |>
+  st_drop_geometry()
+
+ca <- metro_areas |>
+  filter(str_detect(`metro area`, "Los Angeles"))
+
+san <- metro_areas |>
+  filter(str_detect(`metro area`, "San")) 
+
+sea <- metro_areas |>
+  filter(str_detect(`metro area`, "Sea")) 
+
+kah <- metro_areas |>
+  filter(str_detect(`metro area`, "Kah"))
+
+ny_metro <- CBSA_BREAKDOWN |>
+  filter(str_detect(NAME, "NY") & str_detect(NAME, "Metro")) |>
+  group_by(NAME) |>
+  summarize(unique_ness = n_distinct(NAME, na.rm = TRUE))
+
+ny_micro <- CBSA_BREAKDOWN |>
+  filter(str_detect(NAME, "NY") & str_detect(NAME, "Micro")) |>
+  group_by(NAME) |>
+  summarize(unique_ness = n_distinct(NAME, na.rm = TRUE))
+
+# Calculate the total of Korean Americans in each borough.
+k_pop <- new_NYCNTA_2020 |>
+  filter(variable == "korean") |>
+  group_by(BoroName) |>
+  summarize(total_pop = sum(estimate, na.rm = TRUE)) |>
+  mutate(pct_pop = total_pop / sum(total_pop, na.rm = TRUE))
+
+k_pop1 <- k_pop |>
+  summarize(final = sum(total_pop, na.rm = TRUE))
+  
+q <- k_pop |>
+  filter(str_detect(BoroName, "Queens"))
+```
+**According to the U.S. Census Bureau, an estimated population of `r scales::comma(total_pop)` resided in the U.S. from 2020 to 2024. Around `r korean_pct` of the population were `r scales::comma(korean_total)` Korean Americans residing in `r metro_total` metro areas and `r micro_total` micro areas:**
+```{r}
+#| echo: false
+#| message: false
+
+library(tigris)
+
+# Visualize the Korean-American population in U.S.
+visualize_1 <- CBSA_BREAKDOWN |>
+  filter(variable == "korean" & estimate > 0) |>
+  shift_geometry() 
+  
+ggplot(visualize_1) +
+  geom_sf(aes(fill = estimate)) +
+  scale_fill_viridis_c(option = "plasma",
+                       trans = "log10",
+                       labels = comma,
+                       name = "log10 scale") +
+  labs(title = "Korean-American Population in the U.S. (2020-2024)", 
+       caption = "Source: U.S. Census Bureau ACS 5-Year Estimates (CBSA) (2024)") + 
+  theme(
+    panel.background = element_rect(fill = "aliceblue", color = NA))
+```
+**`r ca[["metro area"]]` had the largest population of Korean Americans at `r scales::comma(ca$korean)`, followed by `r kor_ny_metro$NAME` at `r scales::comma(kor_ny_metro$korean)`. However, neither two areas had the highest share of Korean-Americans from 2020 to 2024. Rather, in `r highest_metro[["metro area"]]` Metro Area, `r scales::comma(hi_pop$korean)` Korean Americans composed of `r scales::percent(highest_metro$pop_share, accuracy = 0.01)` of the metro area's `r scales::comma(hi_pop$total)` residents.**
+
+**After that area, the same Los Angeles metro area had the second highest share of Korean Americans at `r scales::percent(ca$pop_share, accuracy = 0.01)` of the `r scales::comma(ca$total)` residents. The next metro areas with highest shares of Korean Americans were `r san[["metro area"]]`; `r sea[["metro area"]]`; and `r kah[["metro area"]]`. Their shares of Korean Americans were around `r scales::percent(san$pop_share)`.**
+
+**Unlike the five metro areas, the NY-NJ area's share of Korean Americans was smaller at `r scales::percent(kor_share$pop_share, accuracy = 0.01)` of the `r scales::comma(kor_share$total)` residents. However, New York has a higher population, composed of `r nrow(ny_metro)` metro and `r nrow(ny_micro)` micro areas:**
+```{r}
+#| echo: false
+#| message: false
+
+# Visualize the Korean-American population in NY area.
+visualize_2 <- CBSA_BREAKDOWN |>
+  filter(str_detect(NAME, "NY") & variable == "korean") 
+
+ggplot(visualize_2) +
+  geom_sf(aes(fill = estimate)) +
+  scale_fill_viridis_c(option = "plasma",
+                       trans = "log10",
+                       labels = comma,
+                       name = "log10 scale") +
+  labs(title = "Korean-American Population in NY Area (2020-2024)", 
+       caption = "Source: U.S. Census Bureau ACS 5-Year Estimates (CBSA) (2024)") + 
+  theme(
+    panel.background = element_rect(fill = "aliceblue", color = NA))
+```
+**An estimated total of `r scales::comma(k_pop1$final)` Korean Americans resided in the five boroughs from 2020 to 2024. `r q$BoroName` had around `r scales::percent(q$pct_pop, accuracy = 0.01)` of Korean Americans at `r scales::comma(q$total_pop)`. Manhattan and Brooklyn each had around 20,000 Korean Americans. The Bronx and Staten Island each had below 3,000 Korean Americans.** 
+
+::: {.callout-note title="AI Usage Statement" collapse="true"}
+
+I used the Internet. No Generative AI tools were used to complete this mini-project.
+
+:::
+
+  
