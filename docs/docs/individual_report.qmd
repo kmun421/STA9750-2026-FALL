@@ -1,0 +1,455 @@
+---
+title: "Number of Electric Vehicles with Rebates in NYC from 2021 to 2025"
+author: Rayong Mun
+format: 
+ html:
+  toc: true
+  toc-depth: 3
+  number-sections: true
+---
+```{r}
+#| code-fold: true
+#| collapse: true
+
+load_ev_rebate <- function(){
+  library(fs)
+  library(readr)
+  library(httr2)
+  library(dplyr)
+
+# Create 'data' directory to store the NYS data on electric vehicle rebates.
+  DATA_DIR <- path("data")
+  dir_create(DATA_DIR, recurse = TRUE)
+
+# Cache the formatted data file.
+  EV_REBATE_FILE <- path(DATA_DIR, "NYSERDA_EVRebate.csv")
+  
+  if (file_exists(EV_REBATE_FILE)) {
+    rebate <- read.csv(EV_REBATE_FILE)
+    cat("Cache works:", NROW(rebate), "rows and", NCOL(rebate), "columns.")
+    return(rebate)
+  
+    } else {
+    print("Cache does not work.")
+    options(timeout = 600)
+    
+    base_url <- "https://data.ny.gov/resource/thd2-fu8y.csv"
+    batch_size <- 50000
+    OFFSET <- 0
+    end_of_export <- FALSE
+    all_data <- list()
+    
+    while(!end_of_export){
+      cat("Requesting items", OFFSET, "to", batch_size + OFFSET, "\n")
+    
+      req <- request(base_url) |>
+      req_url_query(`$limit` = batch_size,
+                    `$offset` = OFFSET) 
+    
+      
+      resp <- req_perform(req)
+      
+      batch_data <- resp_body_string(resp) |>
+        read_csv(show_col_types = FALSE,
+                 col_types = cols(zip = col_character())) 
+      
+      all_data <- c(all_data, list(batch_data))
+      
+      if (NROW(batch_data) != batch_size) {
+          end_of_export <- TRUE
+            
+          cat("End of Data Export Reached\n")
+          
+      } else {
+          OFFSET <- OFFSET + batch_size
+      }
+    }
+    
+    all_data <- bind_rows(all_data)
+    
+    cat("Data export complete:", NROW(all_data), "rows and", NCOL(all_data), "columns.")
+    
+    write.csv(all_data, EV_REBATE_FILE, row.names = FALSE)
+    read.csv(EV_REBATE_FILE)
+  }
+}
+
+EV_Rebate1 <- load_ev_rebate()   
+```    
+## Background on Initiatives and Air Quality in New York City
+### Initiatives
+New York started to combat air pollution in 1950s when major smog events caused hundreds of deaths in New York City during 1953, 1963, and 1966. Public concerns were rising over health deteriorating because of coal and oil used in factories, trash incinerators, and vehicles. As a result, the state, city, and federal governments have passed legislations to reduce deadly smog emissions.  
+
+However, according to the city’s “2007 PlaNYC” report, “the minimum standards set by the federal Clean Air Act” were not achieved. Another “report published by the [NYC] Health Department estimated that…pollution” from fine particles and ozone caused over 3,000 deaths.   
+
+Accordingly, since 2007, the city government has created recent clean energy initiatives and programs that align with the state’s air quality policies. For example, the city launched the Clean Heat Program in 2012 to reduce emissions from residual fuel oils burned for boilers. Furthermore, beginning in July 2010, the city added electric-vehicle charging stations and electric fleet vehicles. In 2023, the city adopted the Green Rides Initiative to meet 100% “zero-emission or wheel-chair accessible” rideshare trips by 2030. 
+
+Recently, in 2025, the city launched the Congestion Relief Zone toll program to reduce traffic and fund the Metropolitan Transportation Authority public transit upgrades. Some studies reported decreases of air pollutants in the congestion relief zones of Manhattan after the program was implemented. However, in August 2026, the city’s Health Department reported the program did not affect air quality in the congestion relief zones. 
+
+### Air Quality
+According to the New York City Community Survey, conducted by the Health Department and Queens College (CUNY), the city’s outdoor air quality improved between 2009 and 2024. Citywide annual average levels of four key pollutants that are fine particles, nitrogen dioxide, nitric oxide, and sulfur dioxide, decreased by 36%, 41%, 62%, and 98% respectively. Driving a gasoline vehicle produces all four of those pollutants.       
+
+Although the city’s air pollutant levels decreased, the New York City Community Survey states the outdoor air quality would change based on location. Levels of fine particles, nitrogen dioxide, nitric oxide, and black carbon (soot) are highest in areas with higher densities of the following:
+
+•	Commercial cooking grills and broilers\
+•	Industrial tracts with warehouses\
+•	Traffic\
+•	Building\
+
+However, ozone “levels are highest in areas with lower vehicle emissions.”  This would occur when traffic is low, such as in weekends, where less nitrogen oxide is emitted from vehicles to interact with ozone and convert to nitrogen dioxide.
+
+## Overarching Question
+Air pollution causes serious health effects when a typical adult breathes air around 7,000 to 11,000 liters (about 2,000 gallons) per day according to an article published in the National Library of Medicine website. The World Health Organization reported that polluted outdoor and indoor air quality caused around 6.7 to 7 million premature deaths each year. 
+
+Since 2007, the state and city have established recent initiatives and programs to improve air quality. My group’s overarching question addressed whether the efforts by the state and city correlated to better air quality in the city between 2021 and 2025: What is the relationship between air quality in New York City and government initiatives for electric vehicle adoption and infrastructure?
+
+## Specific Question
+My specific question was, “what was the number of electric vehicles with rebates in each borough?”
+
+On April 12, 2016, the state directed the New York State Energy Research and Development Authority (NYSERDA) to create a rebate program for electric vehicles within one year. Accordingly, NYSERDA launched the Drive Clean Rebate Program on March 21, 2017.
+
+Under the Drive Clean Rebate Program, auto dealerships can offer rebates at a point of sale and submit rebate claims. A New York State resident, business, or government entity can receive a rebate ranging from $500 to $2,000 “based on the model’s manufacturer’s suggested retail price (MSRP) and all-electric range:
+
+•	Greater than 200-mile range: $2,000 rebate\
+•	40- to 199-mile range: $1,000 rebate\
+•	Less than 40-mile range: $500 rebate\
+•	MSRP greater than $42,000: $500 rebate”\
+
+Over 60 models of passenger or commercial electric vehicles that are purchased or leased for at least 36 months are qualified. According to NYSERDA, dealerships selling models from Tesla, Toyota, Volvo, Chrysler, BMW, Kia, and Chevrolet have offered the most rebates in New York.
+
+NYSERDA has collected data on rebates when dealerships submit their claims through a portal. Its data include make, model, the vehicle buyer’s county, electric vehicle type, and estimated annual amounts of petroleum and greenhouse gas emissions avoided. The department publishes them through the Socrata Open Data Platform so the public can download in formats like Excel. Every two months, NYSERDA updates cumulative data on electric vehicles that received rebates.
+
+For the analysis, incomplete fields or blank cells were not found in the electric vehicle rebate data. However, NYSERDA separately reported electric vehicles’ registration class, body type descriptions, and registration valid and expiration dates. The data on electric vehicles’ rebates and registrations could not be reconciled because the former reported over 43,000 electric vehicles while records of around 29,000 electric vehicles were found from the latter for the same scope period. Therefore, the data on rebates were used to analyze the possible effect of electric vehicles added in every year.
+
+My group analyzed whether annual increases of electric vehicles in New York City between 2021 and 2025 correlated to a decrease of nitrogen dioxide or other pollutants from gasoline vehicles. According to a study by the Keck School of Medicine of USC, nitrogen dioxide levels dropped by 1.1% for every 200 electric vehicles added in each California neighborhood. The “researchers divided California into 1,692 neighborhoods,” and used “data from the state’s Department of Motor Vehicles” and “the Tropospheric Monitoring Instrument…a high-resolute satellite sensor…to calculate annual average…levels…from 2019 to 2023.”
+
+### Number of Battery and Plug-in Hybrid Electric Vehicles with Rebates
+As of October 31, 2026, a total of 43,586 electric vehicles—34,899 battery and 8,687 plug-in hybrids—had rebate claims submitted from 2021 to 2025 in the five boroughs:
+```{r}
+#| code-fold: true
+#| collapse: true
+
+library(tidyr)
+library(gt)
+library(lubridate)
+library(ggplot2)
+library(scales)
+
+# Select 2021 to 2025 of the dates submitted for rebate claims by dealers and five NYC boroughs.
+boroughs <- c("Bronx", "Kings", "New York", "Richmond", "Queens")
+
+EV_Rebate1 <- EV_Rebate1 |>
+  filter(between(year(submitted_date), 2021, 2025),
+         county %in% boroughs) 
+
+# Extract the years of submitted dates for rebate claims.
+
+EV_Rebate2 <- EV_Rebate1 |>
+  mutate(year = year(submitted_date)) |>
+
+# Count the number of rebate claims submitted by year, borough, and electric vehicle type; and rename   boroughs.
+  select(year, county, ev_type) |>
+  mutate(county = recode(county, "Kings" = "Brooklyn", 
+                         "New York" = "Manhattan", 
+                         "Richmond" = "Staten Island")) |>
+  summarize(claim_count = n(), .by = c(year, county, ev_type))
+  
+# Create a table for the number of battery and plug-in hybrid electric vehicles in each borough.
+EV_Rebate3 <- EV_Rebate2 |>  
+  pivot_wider(
+    names_from = c(year, ev_type), 
+    values_from = claim_count) |>
+  mutate(total = rowSums(across(c(2:11)))) 
+
+gt(EV_Rebate3) |>
+  tab_spanner_delim(delim = "_") |>
+  tab_header(title = "Number of Electric Vehicles (EV) with Rebates") |>
+  tab_footnote("BEV = battery, PHEV = plug-in hybrid") |>
+  tab_options(
+    table.background.color = "azure",
+    table.font.color = "navy") |>
+  fmt_number(
+    columns = c(2:12),
+    sep_mark = ",",
+    decimals = 0)
+  
+# Create a line graph for the total of electric vehicles in each borough.
+EV_Rebate4 <- EV_Rebate2 |>
+  pivot_wider(
+    names_from = ev_type,
+    values_from = claim_count) 
+
+ggplot(EV_Rebate4, aes(x = year, 
+                       y = BEV + PHEV, 
+                       color = county, 
+                       group = county)) +
+    geom_line(linewidth = 1) +
+    geom_point(size = 3) +
+    scale_y_continuous(breaks = seq(200, 6200, by = 500), 
+                     labels = label_comma()) +
+    labs(x = "dealer claim submission year", 
+         y = "no. of rebates", 
+         color = "boroughs",
+         caption = "Source: New York State Energy Research and Development Authority (NYSERDA)") +
+    theme_minimal(base_size = 14, paper = "white") +
+    theme(panel.grid.major = element_line(color = "gray70", linewidth = 0.7),
+        panel.grid.minor = element_line(color = "gray85", linewidth = 0.6),
+        axis.title.x = element_text(margin = margin(t = 5)),
+        axis.title.y = element_text(angle = 0, vjust = 1),
+        plot.caption.position = "plot")  
+```
+Based on the table, each borough had over twice as much battery electric vehicles as plug-in hybrid electric vehicles with rebates in every year.
+
+The graph shows each borough had a total of below 1,400 electric vehicles with rebates in 2021. Furthermore, each borough had an increase of additional electrical vehicles ranging around 320 to 2,600 in 2022.
+
+Except for Manhattan, other boroughs had a significant increase of additional battery and plug-in hybrid electric vehicles, ranging around 1,300 to 6,000, in 2023. Manhattan had a slight decrease of around 190 additional electric vehicles in that year.
+
+However, each borough, except Staten Island, had a decrease of additional electric vehicles ranging around 1,100 to 3,800 in 2024. Staten Island had a slight increase of around 240 additional electric vehicles in that year. 
+
+In 2025, all boroughs had a decrease of additional electric vehicles ranging around 700 to 3,200. By 2025, each borough had a total of additional electrical vehicles ranging between 5,120 and 17,080. 
+
+Queens and Brooklyn ranked first and second places respectively in the annual additions of electrical vehicles with rebates, each totaling 11,711 or 17,073 for five years. Other boroughs had additions of electric vehicles below 1,630 every year. Therefore, based on the additions of electric vehicles from 2021 to 2025, Queens and Brooklyn are expected to have a highest improvement in air quality.
+
+### Relationship Between Rebate Amount and Estimated Annual Petroleum Reduction  
+Based on the Drive Clean Rebate Program, a higher estimation of annual petroleum reduction (in gallons) may be expected from electric vehicles with higher rebate amounts for greater mileages:
+```{r}
+#| code-fold: true
+#| collapse: true
+
+library(stringr)
+
+# Obtain the minimum and maximum of electric vehicles' annual petroleum reductions under each rebate amount.
+EV_Rebate5 <- EV_Rebate1 |>
+  group_by(rebate_amount_usd) |>
+  summarize(minimum = min(annual_petroleum_reductions),
+            maximum = max(annual_petroleum_reductions))
+
+gt(EV_Rebate5) |>
+  tab_header(title = "Estimated Ranges of Annual Petroleum Reductions in Gallons",
+             subtitle = "by rebate amount") |>
+  tab_footnote("Source: NYSERDA") |>
+  tab_options(
+    table.background.color = "turquoise",
+    table.font.weight = "bold") |>
+  fmt_currency(column = rebate_amount_usd, currency = "USD",
+               decimals = 0) |>
+  cols_label(
+    rebate_amount_usd = "rebate")
+```
+However, the table indicates that an electric vehicle with $500 rebate may have a higher estimation of annual petroleum reduction than other vehicles with higher rebate amounts. Moreover, electric vehicles with a rebate of either $1,000 or $1,700 have the same estimated range of annual petroleum reductions. For electric vehicles with $2,000 rebates, a strong likelihood of higher estimation of annual petroleum reduction would be expected than from those with lower rebate amounts. Regardless, the following left graph shows most of the electric vehicles received $500 rebates and had estimations of annual petroleum reductions, ranging over 400 gallons, from 2021 and 2025 in the five boroughs:
+```{r}
+#| code-fold: true
+#| collapse: true
+
+# Create scatter plots to show a relationship between rebate amount and annual gas reductions.
+library(patchwork)
+
+p1 <- ggplot(EV_Rebate1, aes(x = rebate_amount_usd, y = annual_petroleum_reductions)) + 
+  geom_point(color = "green") +
+  scale_x_continuous(
+    breaks = c(min(EV_Rebate5$rebate_amount_usd), seq(500, 2000, by = 500)), 
+    labels = label_dollar()) +
+  labs(x = "rebate", 
+       y = str_wrap("annual petroleum reduction (gallons)", width = 15)) +
+  theme(aspect.ratio = 1.5,
+        axis.title.x = element_text(margin = margin(t = 5)),
+        axis.title.y = element_text(angle = 0, vjust = 1, 
+                                    margin = margin(r = 5)),
+        plot.caption.position = "plot") 
+      
+p2 <- ggplot(EV_Rebate1, aes(x = rebate_amount_usd, y = annual_ghg_emissions)) + 
+  geom_point(color = "green") +
+  scale_x_continuous(
+    breaks = c(min(EV_Rebate5$rebate_amount_usd), seq(500, 2000, by = 500)), 
+    labels = label_dollar()) +
+  labs(x = "rebate", 
+       y = str_wrap("annual carbon dioxide reduction (metric tons)", width = 15)) +
+  theme(axis.title.x = element_text(margin = margin(t = 5)),
+        axis.title.y = element_text(angle = 0, vjust = 1, 
+                                    margin = margin(r = 5)),
+        plot.margin = margin(l = 10))  
+  
+(p1 + p2) +
+  plot_annotation(
+    title = "Estimated Gas Reductions of Each Rebate (2021 - 2025)",
+    theme = theme(plot.title = element_text(hjust = .9, size = 16)),
+    caption = "Source: NYSERDA")
+```
+### Relationship Between Rebate Amount and Estimated Annual Greenhouse Gas Reduction
+Based on the Drive Clean Rebate Program, a higher estimation of annual greenhouse gas reduction (in metric tons of carbon dioxide) may be expected from electric vehicles with higher rebate amounts for greater mileages:
+```{r}
+#| code-fold: true
+#| collapse: true
+
+# Create a table showing ranges of annual greenhouse reductions under each rebate amount.
+EV_Rebate6 <- EV_Rebate1 |>
+  group_by(rebate_amount_usd) |>
+  summarize(minimum = min(annual_ghg_emissions),
+            maximum = max(annual_ghg_emissions))
+
+gt(EV_Rebate6) |>
+  tab_header(title = "Estimated Ranges of Annual CO2 Reductions in Metric Tons",
+             subtitle = "by rebate amount") |>
+  tab_footnote("Source: NYSERDA") |>
+  tab_options(
+    table.background.color = "lightgreen",
+    table.font.color = "navy") |>
+  fmt_currency(column = rebate_amount_usd, currency = "USD",
+               decimals = 0) |>
+  cols_label(
+    rebate_amount_usd = "rebate")
+```
+However, the table indicates that some electric vehicles with $500 or $1,110 rebates have negative values in metric tons of carbon dioxide although they are expected to reduce gallons of petroleum annually. According to NYSERDA, a negative value occurs for a plug-in hybrid vehicle that has “lower fuel efficiency than an average vehicle.” This means the plug-in hybrid vehicle would emit carbon dioxide rather than avoiding emission. Anyhow, an electric vehicle with a rebate amount below $2,000 may have a higher estimation of annual greenhouse gas reduction than those with $2,000 rebates.
+
+As expected, the above right graph (see section "B") shows most of the electric vehicles received $500 rebates and collectively had highest estimation of carbon dioxide reductions from 2021 to 2025 in the five boroughs.
+
+### Relationship Between Estimated Annual Petroleum and Greenhouse Gas Reductions
+A total of 54 groups had estimations of annual petroleum reductions ranging from 71.46 to 592.89 gallons. In addition, 80 groups had estimations of annual carbon dioxide reductions ranging from -0.821 to 3.318 metric tons of carbon dioxide. 
+
+Out of the 54 groups, five groups had the highest number of electric vehicles from the five boroughs from 2021 to 2025:
+```{r}
+#| code-fold: true
+#| collapse: true
+
+# Create a table listing the top five annual petroleum reductions with ranges of annual greenhouse gas reductions   and count of electric vehicles.
+EV_Rebate7 <- EV_Rebate1 |>
+  group_by(annual_petroleum_reductions) |>
+  summarize(minimum = min(annual_ghg_emissions),
+            maximum = max(annual_ghg_emissions),
+            count_EV = n()) |>
+  slice_max(order_by = count_EV, n = 5)
+
+# Count the number of values in annual gas reductions. 
+  unique(EV_Rebate1$annual_petroleum_reductions)
+  unique(EV_Rebate1$annual_ghg_emissions)
+  
+gt(EV_Rebate7) |>
+  tab_header(title = "Five Highest Estimated Annual Petroleum Reductions",
+             subtitle = "with ranges of carbon dioxide reductions in metric tons" ) |>
+  tab_footnote("Source: NYSERDA") |>
+  tab_options(
+    table.background.color = "azure2",
+    table.font.color = "navy") |>
+  fmt_number(
+    columns = c(4),
+    sep_mark = ",",
+    decimals = 0) |>
+  cols_label(
+    annual_petroleum_reductions = "petroleum_gallons")
+```
+Based on the table, around 80% of the electric vehicles had the highest estimation of annual petroleum reduction at 592.89 gallons with estimated annual greenhouse gas reductions ranging 1.067 to 3.318 metric tons of carbon dioxide. On the other hand, around 4% of the electric vehicles had estimated annual emissions of -0.808 metric tons of carbon dioxide although they had the third highest estimation of annual petroleum reductions at 142.89 gallons.
+
+Although some models can have the same estimation of annual petroleum reduction, they may reduce a different amount of carbon dioxide annually:
+```{r}
+#| code-fold: true
+#| collapse: true
+
+# Create a table showing models with highest reductions of petroleum and greenhouse gas for each rebate amount.
+EV_Rebate8 <- EV_Rebate1 |>
+  select(rebate_amount_usd, make, model, annual_petroleum_reductions, annual_ghg_emissions) |>
+  arrange(desc(annual_petroleum_reductions), desc(annual_ghg_emissions)) |>
+  group_by(rebate_amount_usd) |>
+  slice_head(n = 1) |>
+  ungroup()
+  
+gt(EV_Rebate8) |>
+  tab_header(title = "EVs with Highest Estimated Annual Gas Reductions",
+             subtitle = "for each rebate amount") |>
+  tab_footnote("Source: NYSERDA") |>
+  tab_options(
+    table.background.color = "beige",
+    table.font.color = "darkgreen") |>
+  cols_label(
+    rebate_amount_usd = "rebate",
+    annual_petroleum_reductions = "petroleum_gallon",
+    annual_ghg_emissions = "CO2_metric_ton") |>
+  cols_width(
+   model ~ px(100)) |>
+  fmt_currency(column = rebate_amount_usd, currency = "USD",
+               decimals = 0)
+
+# Create a table showing models with lowest reductions of petroleum and greenhouse gas for each rebate amount.
+EV_Rebate9 <- EV_Rebate1 |>
+  select(rebate_amount_usd, make, model, annual_petroleum_reductions, annual_ghg_emissions) |>
+  arrange(annual_petroleum_reductions, annual_ghg_emissions) |>
+  group_by(rebate_amount_usd) |>
+  slice_head(n = 1) |>
+  ungroup()
+  
+gt(EV_Rebate9) |>
+  tab_header(title = "EVs with Lowest Estimated Annual Gas Reductions",
+             subtitle = "for each rebate amount") |>
+  tab_footnote("Source: NYSERDA") |>
+  tab_options(
+    table.background.color = "lightyellow",
+    table.font.color = "blue") |>
+  cols_label(
+    rebate_amount_usd = "rebate",
+    annual_petroleum_reductions = "petroleum_gallon",
+    annual_ghg_emissions = "CO2_metric_ton") |>
+  cols_width(
+   model ~ px(100)) |>
+  fmt_currency(column = rebate_amount_usd, currency = "USD",
+               decimals = 0)
+
+```
+Between 2021 and 2025, Tesla’s two different models had the same estimated annual reductions of gas although one had a $500 rebate and the other $2,000. One reason of the different rebate amounts may be that Tesla’s Model Y had a greater mileage than Model 3. Furthermore, two models from Hyundai ranked second and third in the highest estimated annual reductions of gas, in which one model was a plug-in hybrid with expected lower estimations of annual gas reductions.
+
+In contrast, within the same years, Porsche’s and Jeep’s models had estimated annual emissions of 0.821 and 0.808 metric tons of carbon dioxide respectively when they had lowest estimations of annual petroleum reductions. However, although models from Toyota and BMW have the lowest estimated annual gas reductions under the rebate amounts, their gas reductions exceed most of the other electric vehicles at above 470 gallons of petroleum and two metric tons of carbon dioxide. 
+
+Therefore, based on the two tables listing highest and lowest estimated annual gas reductions, at least two models do not indicate best values in improving air quality. Electric vehicles with a rebate amount of $1,000, $1,700, or $2,000 would more likely start with higher fuel cost savings and greenhouse gas reductions. 
+
+### Relationship Between Electric Vehicle Additions and Estimated Annual Gas Reductions
+Based on the following table, each five boroughs would be expected to save at least over 2 million gallons of petroleum annually during the five years. As a result, each borough would avoid emitting carbon dioxide ranging around a total of 9,600 to 44,900 metric tons: 
+```{r}
+#| code-fold: true
+#| collapse: true
+
+# Create a table showing the totals of annual gas reductions.
+EV_Rebate10 <- EV_Rebate1 |>
+  mutate(year = year(submitted_date),
+         county = recode(county, "Kings" = "Brooklyn", 
+                         "New York" = "Manhattan", 
+                         "Richmond" = "Staten Island")) |>
+  group_by(county) |>
+  summarize(petroleum_gallon = sum(annual_petroleum_reductions),
+            CO2_metric_ton = sum(annual_ghg_emissions)) 
+
+gt(EV_Rebate10) |>
+  tab_header(title = "Estimated Annual Gas Reductions",
+             subtitle = "from 2021 to 2025") |>
+  tab_footnote("Source: NYSERDA") |>
+  tab_options(
+    table.background.color = "azure",
+    table.font.color = "navy") |>
+  fmt_number(
+    columns = c(2:3),
+    sep_mark = ",")
+```
+Although additional electric vehicles may have improved air quality in New York City, another article from the National Library of Medicine states that data are needed to analyze whether the city’s air quality mandates were effective on public health. The article concludes the city’s air quality data would have to provide more information besides assessments. This conclusion is true when the proportion of sources emitting greenhouse gases can be high, such as the number of gasoline vehicles out of the total of registered vehicles every year.   
+
+## References
+
+- The City of New York. (2007, April). *plaNYC, A Greener, Greater New York*.
+  <https://www.nyc.gov/html/planyc/downloads/pdf/publications/full_report_2007.pdf>
+
+- New York City Taxi & Limousine Commission. (2022). *green rides*.
+  <https://www.nyc.gov/site/tlc/about/green-rides.page>
+
+- New York City Department of Health and Mental Hygiene. (2022). *The New York City Community Air Survey*. 
+  Environment & Health Data Portal.\
+  <https://a816-dohbesp.nyc.gov/IndicatorPublic/data-features/nyccas/>
+
+- Pleil, J.D., Wallace, M.A.G., Davis, M.D., Matty, C.M. (2022, September 27). *The physics of human breathing: 
+  flow, timing, volume, and pressure parameters for normal, on-demand, and ventilator respiration*. National 
+  Library of Medicine.\
+  <https://pmc.ncbi.nlm.nih.gov/articles/PMC8672270/>
+
+- New York State Energy and Research and Development Authority. (2026). *Drive Clean Rebate Primary Statistics*.\
+  <https://www.nyserda.ny.gov/All-Programs/Drive-Clean-Rebate-For-Electric-Cars-Program/Rebate-Data/Rebate-Stats>
+
+- Abrams, Z. (2026, January 23). *Adoption of electric vehicles tied to real-world reductions in air pollution,     study finds*. Keck School of Medicine of USC.    
+  <https://keck.usc.edu/news/adoption-of-electric-vehicles-tied-to-real-world-reductions-in-air-pollution-study-finds>  
+
+- Mananga, E.S., Lopez, E., Diop, A., Dongomale, P.JT., Diane, F. (2023, November 29). *The impact of the air      pollution on health in New York City*. National Library of Medicine.  
+  <https://pmc.ncbi.nlm.nih.gov/articles/PMC10687960/> 
