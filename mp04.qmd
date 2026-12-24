@@ -144,7 +144,11 @@ if(fs::file_exists(discipline2_cache)) {
 links5 <- cbind(medal_table = urls_2, links5)
 ```
 
+::: {.callout-note title="AI Usage Statement" collapse="true"}
 
+No Generative AI tools were used to complete this mini-project.
+
+:::
 
 
 
