@@ -1,0 +1,160 @@
+---
+title: "Mini-Project #04: Going for the Gold"
+---
+
+##### Task 1: Acquire Olympedia Data 
+```{r}
+#| collapse: true
+
+# Cache data from Olympedia website.
+library(rvest)
+library(stringr)
+library(purrr)
+library(dplyr)
+library(tidyr)
+library(tibble)
+
+slow_download <- purrr::slowly(download.file, purrr::rate_delay(pause=5))
+
+url <- "/editions"
+
+read_olympedia <- function(url, ...){
+    if(stringr::str_starts(url, "/")) url <- stringr::str_remove(url, "/")
+    cache_dir <- fs::path("data", "mp04", "olympedia_cache")
+    if(!fs::dir_exists(cache_dir)) fs::dir_create(cache_dir)
+
+    cache_path <- fs::path(cache_dir, 
+                           url |> as.character() |> stringr::str_replace_all("/", "_"))
+    if(!fs::file_exists(cache_path)){
+        src_url <- paste0("https://www.olympedia.org/", url)
+        slow_download(src_url, cache_path, mode="wb")
+    }
+    rvest::read_html(cache_path)
+}
+
+read_olympedia("editions")
+
+# Extract first two tables of mainline Olympics.
+EDITIONS <- read_olympedia("editions") |>
+    html_elements(xpath = "//h1[contains(., 'Overview')]/following-sibling::table[position() 
+                  <= 2]") |>
+    html_table() 
+  
+# Rename columns representing Olympiad IDs or without a name. 
+new_column_name <- c(
+  olympiad_ids = 1, 
+  no_ids = 8)
+
+EDITIONS <- map(EDITIONS, ~rename(.x, any_of(new_column_name)))
+
+# Convert the Olympiad IDs of roman numerals to integers.
+EDITIONS <- map(EDITIONS, ~ .x |>
+  mutate(olympiad_ids = as.integer(as.roman(trimws(olympiad_ids))))
+)
+
+# Extract the Olympedia internal IDs (editions) from links to add columns of them.
+tables <- read_olympedia("editions") |> 
+  html_elements("table") |>
+  _[c(1:2)] 
+
+links1 <- map(tables, ~ .x |>
+  html_elements("tr td:nth-child(2) a") |> 
+  html_attr("href") |>
+  str_extract("\\d+(?=/?$)")
+)
+
+EDITIONS <- map2(EDITIONS, links1, ~ mutate(.x, edition = .y))
+
+# Extract the acronyms of host nations from links to add columns of them.
+links2 <- map(tables, ~ .x |>
+  html_elements("tr td:nth-child(4) img") |> 
+  html_attr("src") |>
+  str_extract("[a-zA-Z]+(?=\\.svg$)")
+)
+
+EDITIONS <- map2(EDITIONS, links2, ~ mutate(.x, host_country = .y))
+
+# Extract links to the tables of medal disciplines and add columns of links.
+url <- "https://www.olympedia.org/editions"
+
+links3 <- map(tables, ~ .x |>
+  html_elements("tr td:nth-child(2) a") |> 
+  html_attr("href")
+)
+
+EDITIONS <- map2(EDITIONS, links3, ~ mutate(.x, medal_discipline = url_absolute(.y, url)))
+
+# Cache the results of links to "Medal table" for each discipline and edition combination. Extract edition numbers.
+cache_dir <- fs::path("data", "mp04", "olympedia_cache")
+  if(!fs::dir_exists(cache_dir)) fs::dir_create(cache_dir)
+
+discipline1_cache <- fs::path(cache_dir, "discipline.rds")
+
+urls_1 <- EDITIONS |>
+  map(~ .x$medal_discipline) |>
+  unlist()
+
+if(fs::file_exists(discipline1_cache)) {
+  links4 <- readRDS(discipline1_cache)
+} else {
+  links4 <- lapply(urls_1, function(u) {
+    Sys.sleep(1)
+    read_html(u) |>
+      html_element(xpath = "//h2[contains(., 'Medal Disciplines')]/following-sibling::table[1]") |>
+      html_elements("a") |> 
+      html_attr("href") 
+  })
+  saveRDS(links4, discipline1_cache)
+}
+
+links4 <- tibble(links4) |>
+  unnest_longer(links4) |>
+  mutate(edition = str_extract(links4, "\\d+"))
+
+# Add a column of links to medal tables based on edition numbers.
+EDITIONS <- bind_rows(EDITIONS) 
+
+url <- "https://www.olympedia.org"
+EDITIONS <- left_join(EDITIONS, links4, by = "edition") |>
+  mutate(medal_table = if_else(links4 != "NA", url_absolute(links4, url),
+                               false = ""))
+
+# Extract and cache medal tables from the links. (At first, I was planning to join the extracted tables with the edition numbers. However, I realized that under this step, the links should have been cached here so that bind_rows can be later used for joining the main table. It took me a very long time to download the medal tables.) 
+
+discipline2_cache <- fs::path(cache_dir, "table.rds")
+
+urls_2 <- EDITIONS |>
+  select(medal_table) |>
+  na.omit() |>
+  unlist()
+
+if(fs::file_exists(discipline2_cache)) {
+  links5 <- readRDS(discipline2_cache)
+} else {
+  links5 <- lapply(urls_2, function(u) {
+    Sys.sleep(1)
+    read_html(u) |>
+      html_elements(xpath = "//h2[normalize-space() = 'Medal table']/following-sibling::table[1]") |>
+      html_table()
+  })
+  saveRDS(links5, discipline2_cache)
+}  
+  
+# Combine medal tables to the main "EDITIONS" table by links to the tables.
+links5 <- cbind(medal_table = urls_2, links5)
+```
+
+
+
+
+
+
+
+
+
+
+
+```
+
+
+
